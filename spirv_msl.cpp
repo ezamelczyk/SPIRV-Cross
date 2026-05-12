@@ -18973,13 +18973,19 @@ bool CompilerMSL::SampledImageScanner::handle(Op opcode, const uint32_t *args, u
 }
 
 // If a needed custom function wasn't added before, add it and force a recompile.
+// Adding the function is idempotent (guarded by the in-set check above), so the
+// resulting recompile is forward progress and we tag it as such. Without this,
+// a shader that needs to discover a SPVFuncImpl only after another (already
+// non-forward-progress) recompile (e.g. NonWritable being unset on an
+// OpImageWrite then triggering SPVFuncImplImageFence on a subsequent
+// OpImageRead) can exceed force_recompile_max_debug_iterations.
 void CompilerMSL::add_spv_func_and_recompile(SPVFuncImpl spv_func)
 {
 	if (spv_function_implementations.count(spv_func) == 0)
 	{
 		spv_function_implementations.insert(spv_func);
 		suppress_missing_prototypes = true;
-		force_recompile();
+		force_recompile_guarantee_forward_progress();
 	}
 }
 
