@@ -1075,6 +1075,20 @@ void CompilerMSL::build_implicit_builtins()
 		view_mask_buffer_id = var_id;
 	}
 
+	// Set up a buffer to hold the draw index (gl_DrawID) for the current sub-draw,
+	// since Metal doesn't expose this natively. The caller (MoltenVK) is responsible
+	// for binding a buffer with the appropriate uint at draw_index_buffer_index.
+	if (active_input_builtins.get(BuiltInDrawIndex))
+	{
+		uint32_t var_id = build_constant_uint_array_pointer();
+		set_name(var_id, "spvDrawIndex");
+		set_decoration(var_id, DecorationDescriptorSet, ~(6u));
+		set_decoration(var_id, DecorationBinding, msl_options.draw_index_buffer_index);
+		set_extended_decoration(var_id, SPIRVCrossDecorationResourceIndexPrimary, msl_options.draw_index_buffer_index);
+		draw_index_buffer_id = var_id;
+		draw_index_buffer_needed = true;
+	}
+
 	if (!buffers_requiring_dynamic_offset.empty())
 	{
 		uint32_t var_id = build_constant_uint_array_pointer();
@@ -1764,6 +1778,8 @@ string CompilerMSL::compile()
 		add_active_interface_variable(buffer_size_buffer_id);
 	if (view_mask_buffer_id)
 		add_active_interface_variable(view_mask_buffer_id);
+	if (draw_index_buffer_id)
+		add_active_interface_variable(draw_index_buffer_id);
 	if (dynamic_offsets_buffer_id)
 		add_active_interface_variable(dynamic_offsets_buffer_id);
 	if (builtin_layer_id)
@@ -13821,7 +13837,9 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
 				return string(" [[") + builtin_qualifier(builtin) + "]]";
 
 			case BuiltInDrawIndex:
-				SPIRV_CROSS_THROW("DrawIndex is not supported in MSL.");
+				// DrawIndex is provided via an implicit buffer; the member itself isn't
+				// emitted as a stage-in attribute.
+				return "";
 
 			default:
 				return "";
@@ -14630,6 +14648,10 @@ bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
 	case BuiltInInstanceIndex:
 	case BuiltInBaseInstance:
 		return get_execution_model() != ExecutionModelVertex || !msl_options.vertex_for_tessellation;
+	// DrawIndex has no native MSL equivalent; we emulate via an implicit buffer
+	// (see build_implicit_builtins). Suppress the direct input parameter.
+	case BuiltInDrawIndex:
+		return false;
 	// Tess. control function in
 	case BuiltInPosition:
 	case BuiltInPointSize:
@@ -18120,7 +18142,10 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
 			SPIRV_CROSS_THROW("BaseInstance requires Metal 1.1 and Mac or Apple A9+ hardware.");
 		}
 	case BuiltInDrawIndex:
-		SPIRV_CROSS_THROW("DrawIndex is not supported in MSL.");
+		// Emulated via implicit buffer (set up in build_implicit_builtins).
+		if (draw_index_buffer_id)
+			return join(to_expression(draw_index_buffer_id), "[0]");
+		return "0u";
 
 	// When used in the entry function, output builtins are qualified with output struct name.
 	// Test storage class as NOT Input, as output builtins might be part of generic type.
@@ -18232,7 +18257,8 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
 	case BuiltInBaseInstance:
 		return "base_instance";
 	case BuiltInDrawIndex:
-		SPIRV_CROSS_THROW("DrawIndex is not supported in MSL.");
+		// No native qualifier in MSL; emulated via implicit buffer.
+		return "";
 
 	// Vertex function out
 	case BuiltInClipDistance:
@@ -18456,7 +18482,7 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
 	case BuiltInBaseInstance:
 		return "uint";
 	case BuiltInDrawIndex:
-		SPIRV_CROSS_THROW("DrawIndex is not supported in MSL.");
+		return "uint";
 
 	// Vertex function out
 	case BuiltInClipDistance:
